@@ -845,6 +845,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             handler.closeConnection(http2Exception);
         }
         replace();
+        // If processing of this stream has not started, it never will
+        handler.discardQueuedStream(this);
     }
 
 
