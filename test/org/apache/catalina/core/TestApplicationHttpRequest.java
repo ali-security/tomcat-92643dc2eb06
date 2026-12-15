@@ -18,7 +18,9 @@ package org.apache.catalina.core;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 
@@ -31,11 +33,17 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
+import org.apache.catalina.authenticator.BasicAuthenticator;
 import org.apache.catalina.connector.Request;
+import org.apache.catalina.startup.TesterMapRealm;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.ExceptionUtils;
 import org.apache.tomcat.util.buf.ByteChunk;
+import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.apache.tomcat.util.descriptor.web.SecurityCollection;
+import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 
 public class TestApplicationHttpRequest extends TomcatBaseTest {
 
@@ -220,7 +228,7 @@ public class TestApplicationHttpRequest extends TomcatBaseTest {
             request.setAttribute("key", "value");
             return request;
         }
-        return new ApplicationHttpRequest(getNestedRequest(depth - 1), null, false);
+        return new ApplicationHttpRequest(getNestedRequest(depth - 1), null, false, null);
     }
 
 
@@ -258,6 +266,107 @@ public class TestApplicationHttpRequest extends TomcatBaseTest {
 
         Assert.assertEquals(200, rc);
         Assert.assertEquals("OK", response.toString());
+    }
+
+
+    /*
+     * The security-role-ref mappings of the RequestDispatcher target must be used by isUserInRole() during a forward.
+     */
+    @Test
+    public void testSecurityRoleRefForward() throws Exception {
+        doTestSecurityRoleRef(false, "targetAlias=true,sourceAlias=false");
+    }
+
+
+    /*
+     * The security-role-ref mappings of the RequestDispatcher target must be used by isUserInRole() during an include
+     * and the mappings of the source must be used again once the include has completed.
+     */
+    @Test
+    public void testSecurityRoleRefInclude() throws Exception {
+        doTestSecurityRoleRef(true, "targetAlias=true,sourceAlias=false;source:sourceAlias=true,targetAlias=false");
+    }
+
+
+    private void doTestSecurityRoleRef(boolean include, String expected) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper source = Tomcat.addServlet(ctx, "source", new RoleRefSourceServlet(include));
+        source.addSecurityReference("sourceAlias", "granted");
+        ctx.addServletMappingDecoded("/source", "source");
+
+        Wrapper target = Tomcat.addServlet(ctx, "target", new RoleRefTargetServlet());
+        target.addSecurityReference("targetAlias", "granted");
+        ctx.addServletMappingDecoded("/target", "target");
+
+        TesterMapRealm realm = new TesterMapRealm();
+        realm.addUser("testUser", "testPwd");
+        realm.addUserRole("testUser", "granted");
+        ctx.setRealm(realm);
+
+        SecurityCollection collection = new SecurityCollection();
+        collection.addPatternDecoded("/*");
+        SecurityConstraint constraint = new SecurityConstraint();
+        constraint.addAuthRole("granted");
+        constraint.addCollection(collection);
+        ctx.addConstraint(constraint);
+
+        ctx.setLoginConfig(new LoginConfig("BASIC", null, null, null));
+        ctx.getPipeline().addValve(new BasicAuthenticator());
+
+        tomcat.start();
+
+        ByteChunk response = new ByteChunk();
+        Map<String,List<String>> reqHeaders = new HashMap<>();
+        // testUser, testPwd
+        reqHeaders.put("Authorization", Collections.singletonList("Basic dGVzdFVzZXI6dGVzdFB3ZA=="));
+
+        int rc = getUrl("http://localhost:" + getPort() + "/source", response, reqHeaders, null);
+
+        Assert.assertEquals(200, rc);
+        Assert.assertEquals(expected, response.toString());
+    }
+
+
+    private static class RoleRefSourceServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final boolean include;
+
+        RoleRefSourceServlet(boolean include) {
+            this.include = include;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            if (include) {
+                req.getRequestDispatcher("/target").include(req, resp);
+                resp.getWriter().print(";source:sourceAlias=" + req.isUserInRole("sourceAlias") + ",targetAlias=" +
+                        req.isUserInRole("targetAlias"));
+            } else {
+                req.getRequestDispatcher("/target").forward(req, resp);
+            }
+        }
+    }
+
+
+    private static class RoleRefTargetServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("targetAlias=" + req.isUserInRole("targetAlias") + ",sourceAlias=" +
+                    req.isUserInRole("sourceAlias"));
+        }
     }
 
 

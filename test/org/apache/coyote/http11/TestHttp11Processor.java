@@ -1846,8 +1846,45 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
         client.connect();
         client.processRequest();
-        Assert.assertTrue(client.isResponse200());
-        Assert.assertTrue(client.getResponseBody().contains("test - data"));
+        Assert.assertTrue(client.isResponse400());
+    }
+
+
+    @Test
+    public void testWithTEChunkedAndContentLengthHttp10() throws Exception {
+
+        getTomcatInstanceTestWebapp(false, true);
+
+        // HTTP/1.0 intermediaries frame the body with content-length and
+        // ignore transfer-encoding. Using chunked framing here would allow the
+        // trailing request to be smuggled.
+        // @formatter:off
+        String smuggled =
+                "GET /test/index.html HTTP/1.1" + SimpleHttpClient.CRLF +
+                "Host: any" + SimpleHttpClient.CRLF +
+                SimpleHttpClient.CRLF;
+        String body =
+                "9" + SimpleHttpClient.CRLF +
+                "test=data" + SimpleHttpClient.CRLF +
+                "0" + SimpleHttpClient.CRLF +
+                SimpleHttpClient.CRLF +
+                smuggled;
+        String request =
+                "POST /test/echo-params.jsp HTTP/1.0" + SimpleHttpClient.CRLF +
+                "Host: any" + SimpleHttpClient.CRLF +
+                "Transfer-encoding: chunked" + SimpleHttpClient.CRLF +
+                "Content-Length: " + body.length() + SimpleHttpClient.CRLF +
+                SimpleHttpClient.HTTP_HEADER_CONTENT_TYPE_FORM_URL_ENCODING +
+                SimpleHttpClient.CRLF +
+                body;
+        // @formatter:on
+
+        Client client = new Client(getPort());
+        client.setRequest(new String[] { request });
+
+        client.connect();
+        client.processRequest();
+        Assert.assertTrue(client.isResponse400());
     }
 
 
